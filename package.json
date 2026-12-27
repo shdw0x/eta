@@ -1,0 +1,15 @@
+{
+  "name": "eta-agent-search",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Agent-search/1 engine: find, inspect, open with receipts.",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "pdf-parse": "^1.1.1"
+  }
+}

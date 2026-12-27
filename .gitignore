@@ -1,0 +1,37 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+.pnp.*
+.yarn/
+
+# Logs and debug output
+*.log
+npm-debug.log*
+logs/
+safe-calls*.jsonl
+
+# Runtime cache / snapshots
+.cache/
+cache/
+snapshots/
+*.sqlite
+*.sqlite-journal
+*.db
+
+# Test and build output
+coverage/
+dist/
+build/
+.tmp/
+tmp/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
