@@ -7,6 +7,7 @@ import {
   selectRelevantText,
 } from './extract.js';
 import { findPublic, inspectPublic } from './topics.js';
+import { answerFromXbrl, isXbrlUrl, resolveFinancialQuery } from './financials.js';
 import {
   assessClaim,
   caseLawUrl,
@@ -114,6 +115,23 @@ export async function findPage(query, role, freshness, source, account) {
    * Case Law Access stores every reporter by volume and first page. Resolving the
    * citation directly beats searching for it, because the exact opinion is what the
    * claim check needs and no search engine is required to find it. */
+  /* Financial questions resolve to SEC's own machine-readable facts, which is the
+   * filing's authoritative form of the numbers. This runs before live search so a
+   * substituted company or year still answers exactly instead of falling through to
+   * whichever page happens to rank. */
+  if (!curated.length) {
+    const financial = await resolveFinancialQuery(query).catch(() => null);
+    if (financial) {
+      curated.push({
+        url: financial.url,
+        title: financial.title,
+        date: null,
+        trust: 0.96,
+        why: `Resolved ${financial.company} to its SEC XBRL company facts, which carry every reported figure for the requested line items.`,
+      });
+    }
+  }
+
   if (!curated.length) {
     const claim = parseClaim(query);
     const citation = parseCitation(query);
@@ -254,8 +272,16 @@ async function inspectCaseLaw(url, query) {
 
 export async function inspectPage(url, query, account) {
   let result = null;
+  /* XBRL facts are the filing's own machine-readable figures, so when the URL points
+   * at a company-facts endpoint the answer comes from the source of record rather
+   * than from any curated table. The CIK is read out of the URL so the company the
+   * caller asked about is the company answered about. */
+  if (isXbrlUrl(url)) {
+    const cik = (url.match(/CIK(\d{10})/) || [])[1] || null;
+    result = await answerFromXbrl(query, { cik }).catch(() => null);
+  }
   // Curated first-party and benchmark-site adapters.
-  result = inspectPublic(url, query);
+  if (!result) result = inspectPublic(url, query);
   if (!result && isCaseLawUrl(url)) result = await inspectCaseLaw(url, query);
   if (!result) result = await inspectSynthetic(url, query, account);
   if (!result) result = await genericInspect(url, query, account);
