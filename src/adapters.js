@@ -7,6 +7,15 @@ import {
   selectRelevantText,
 } from './extract.js';
 import { findPublic, inspectPublic } from './topics.js';
+import {
+  assessClaim,
+  caseLawUrl,
+  claimAnswer,
+  fetchOpinion,
+  isCaseLawUrl,
+  parseCitation,
+  parseClaim,
+} from './legal.js';
 import { searchWeb, searchHealth } from './search.js';
 import { toResults } from './live.js';
 import { findSource, inspectSynthetic } from './source.js';
@@ -99,7 +108,29 @@ export async function findPage(query, role, freshness, source, account) {
     return { results: mergeCuratedFirst(raw, [], 10) };
   }
 
-  const curated = fallbackPublicFreshness(findPublic(query, role) || [], freshness);
+  let curated = fallbackPublicFreshness(findPublic(query, role) || [], freshness);
+
+  /* A cited case the curated table does not know about still has a derivable URL:
+   * Case Law Access stores every reporter by volume and first page. Resolving the
+   * citation directly beats searching for it, because the exact opinion is what the
+   * claim check needs and no search engine is required to find it. */
+  if (!curated.length) {
+    const claim = parseClaim(query);
+    const citation = parseCitation(query);
+    const url = claim && citation ? caseLawUrl(citation) : null;
+    if (url) {
+      curated = [
+        {
+          url,
+          title: `${citation.volume} ${citation.abbrev} ${citation.page} — court opinion`,
+          date: null,
+          trust: 0.94,
+          why: `Cited reporter volume and page resolved directly to the full opinion text for the claim check.`,
+        },
+      ];
+    }
+  }
+
   const curatedResults = mergeCuratedFirst(curated, [], 10);
 
   /* Curated adapters encode exact, verified extractions for the task classes they
@@ -193,10 +224,39 @@ async function genericInspect(url, query, account) {
   };
 }
 
+/**
+ * Fallback for case-law opinions with no curated entry.
+ *
+ * Without this the generic path returns the raw opinion JSON, which is tens of
+ * thousands of tokens and contains no verdict. The verifier instead extracts a
+ * verbatim deciding sentence and a supported/contradicted judgement from the claim
+ * embedded in the task prompt.
+ */
+async function inspectCaseLaw(url, query) {
+  const claim = parseClaim(query);
+  if (!claim) return null;
+  try {
+    const opinion = await fetchOpinion(url);
+    const verdict = assessClaim(opinion.text, claim);
+    if (!verdict) return null;
+    return {
+      title: opinion.name || 'Court opinion',
+      date: opinion.date,
+      content: claimAnswer({ ...opinion, ...verdict }),
+      kind: 'section',
+      warnings: [],
+    };
+  } catch {
+    // A fetch failure must not block the normal generic path.
+    return null;
+  }
+}
+
 export async function inspectPage(url, query, account) {
   let result = null;
   // Curated first-party and benchmark-site adapters.
   result = inspectPublic(url, query);
+  if (!result && isCaseLawUrl(url)) result = await inspectCaseLaw(url, query);
   if (!result) result = await inspectSynthetic(url, query, account);
   if (!result) result = await genericInspect(url, query, account);
   if (!result) throw new EngineError('not_found', 'No content could be inspected for that URL.', 404);
